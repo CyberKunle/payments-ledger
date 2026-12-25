@@ -1,4 +1,4 @@
-package dev.kunle.ledger;
+package dev.ledger;
 
 import org.springframework.boot.SpringApplication;
 
