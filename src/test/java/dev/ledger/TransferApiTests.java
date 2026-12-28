@@ -273,4 +273,47 @@ public class TransferApiTests {
                 .andExpect(jsonPath("$.currency").value("GBP"))
                 .andExpect(jsonPath("$.balanceMinor").value(1000));
     }
+
+    @Test
+    void reusedKeyDifferentDetails() throws Exception{
+        String body = mvc.perform(post("/accounts")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {"ownerName": "Ada",
+                        "currency": "GBP"}"""))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        String id = JsonPath.read(body, "$.id");
+        String key = UUID.randomUUID().toString();
+
+        mvc.perform(post("/transfers")
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {"fromAccountId": "00000000-0000-0000-0000-000000000001",
+                        "toAccountId": "%s",
+                        "amountMinor": 1000,
+                        "currency": "GBP"}""".formatted(id)))
+                .andExpect(status().isCreated());
+
+        mvc.perform(post("/transfers")
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {"fromAccountId": "00000000-0000-0000-0000-000000000001",
+                        "toAccountId": "%s",
+                        "amountMinor": 5000,
+                        "currency": "GBP"}""".formatted(id)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail")
+                        .value("Idempotency key already used with different details."));
+
+        mvc.perform(get("/accounts/{id}", id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.ownerName").value("Ada"))
+                .andExpect(jsonPath("$.currency").value("GBP"))
+                .andExpect(jsonPath("$.balanceMinor").value(1000));
+    }
 }

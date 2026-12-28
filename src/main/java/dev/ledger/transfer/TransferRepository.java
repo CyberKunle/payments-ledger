@@ -70,14 +70,14 @@ public class TransferRepository {
                 .update();
     }
 
-    public Optional<UUID> findTransferId(String transferKey) {
+    public Optional<ExistingTransfer> findTransfer(String transferKey) {
         return jdbc.sql("""
-            SELECT id
+            SELECT id, request_hash
             FROM transfers
             WHERE idempotency_key = :idempotencyKey
             """)
                 .param("idempotencyKey", transferKey)
-                .query(UUID.class)
+                .query(ExistingTransfer.class)
                 .optional();
     }
 }

@@ -5,6 +5,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -19,6 +23,7 @@ public class TransferService{
 
     @Transactional
     public UUID transfer(CreateTransferRequest request, String idempotencyKey) {
+        String requestHash = hash(request);
         UUID fromAccountId = request.fromAccountId();
         UUID toAccountId = request.toAccountId();
 
@@ -34,9 +39,13 @@ public class TransferService{
         LockedAccount from = fromFirst ? first : second;
         LockedAccount to = fromFirst ? second : first;
 
-        Optional<UUID> existing = transfers.findTransferId(idempotencyKey);
+        Optional<ExistingTransfer> existing = transfers.findTransfer(idempotencyKey);
         if (existing.isPresent()) {
-            return existing.get();
+            if (!existing.get().requestHash().equals(requestHash)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Idempotency key already used with different details.");
+            }
+            return existing.get().id();
         }
 
         if (!from.currency().equals(request.currency()) ||
@@ -55,7 +64,7 @@ public class TransferService{
         transfers.addToBalance(from.id(), -request.amountMinor());
         transfers.addToBalance(to.id(), request.amountMinor());
         transfers.saveTransfer(transferId, from.id(), to.id(), request.amountMinor(),
-                to.currency(), idempotencyKey, "requestHash");
+                to.currency(), idempotencyKey, requestHash);
         transfers.saveEntry(UUID.randomUUID(), fromAccountId, transferId,
                 "DEBIT", request.amountMinor());
         transfers.saveEntry(UUID.randomUUID(),toAccountId, transferId,
@@ -68,5 +77,17 @@ public class TransferService{
         return transfers.lockAccount(id)
                 .orElseThrow(() -> new
                         ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found."));
+    }
+
+    private String hash(CreateTransferRequest request) {
+        String details = request.fromAccountId() + "|" + request.toAccountId()
+                + "|" + request.amountMinor() + "|" + request.currency();
+        try {
+            byte[] bytes = MessageDigest.getInstance("SHA-256")
+                    .digest(details.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(bytes);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }
