@@ -7,10 +7,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -23,6 +25,9 @@ public class TransferApiTests {
 
     @Autowired
     MockMvc mvc;
+
+    @Autowired
+    JdbcClient jdbc;
 
     @Test
     void createAndTransfer() throws Exception{
@@ -99,5 +104,121 @@ public class TransferApiTests {
                                 "currency": "GBP"}"""
                                 .formatted(id)))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void checkLedgerEntry() throws Exception{
+        String body = mvc.perform(post("/accounts")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {"ownerName": "Ada",
+                        "currency": "GBP"}"""))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        String id = JsonPath.read(body, "$.id");
+
+        mvc.perform(post("/transfers")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"fromAccountId": "00000000-0000-0000-0000-000000000001",
+                                "toAccountId": "%s",
+                                "amountMinor": 1000,
+                                "currency": "GBP"}""".formatted(id)))
+                .andExpect(status().isCreated());
+
+        mvc.perform(get("/accounts/{id}", id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.ownerName").value("Ada"))
+                .andExpect(jsonPath("$.currency").value("GBP"))
+                .andExpect(jsonPath("$.balanceMinor").value(1000));
+
+        mvc.perform(post("/transfers")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"fromAccountId": "%s",
+                                "toAccountId": "00000000-0000-0000-0000-000000000001",
+                                "amountMinor": 300,
+                                "currency": "GBP"}""".formatted(id)))
+                .andExpect(status().isCreated());
+
+        mvc.perform(get("/accounts/{id}", id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.ownerName").value("Ada"))
+                .andExpect(jsonPath("$.currency").value("GBP"))
+                .andExpect(jsonPath("$.balanceMinor").value(700));
+
+        long credits = jdbc.sql("""
+                SELECT COALESCE(SUM(amount_minor), 0)
+                FROM ledger_entries
+                WHERE account_id = :accountId AND direction = 'CREDIT'
+                """)
+                .param("accountId", UUID.fromString(id))
+                .query(Long.class)
+                .single();
+
+        long debits = jdbc.sql("""
+                SELECT COALESCE(SUM(amount_minor), 0)
+                FROM ledger_entries
+                WHERE account_id = :accountId AND direction = 'DEBIT'
+                """)
+                .param("accountId", UUID.fromString(id))
+                .query(Long.class)
+                .single();
+
+        assertEquals(1000, credits);
+        assertEquals(300, debits);
+        assertEquals(700, credits - debits);
+    }
+
+    @Test
+    void debitsEqualsCredits() throws Exception{
+        String body = mvc.perform(post("/accounts")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {"ownerName": "Ada",
+                        "currency": "GBP"}"""))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        String id = JsonPath.read(body, "$.id");
+
+        String transfer = mvc.perform(post("/transfers")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"fromAccountId": "00000000-0000-0000-0000-000000000001",
+                                "toAccountId": "%s",
+                                "amountMinor": 1000,
+                                "currency": "GBP"}""".formatted(id)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        String transferId = JsonPath.read(transfer, "$.id");
+
+        long credits = jdbc.sql("""
+                SELECT COALESCE(SUM(amount_minor), 0)
+                FROM ledger_entries
+                WHERE transfer_id = :transferId AND direction = 'CREDIT'
+                """)
+                .param("transferId", UUID.fromString(transferId))
+                .query(Long.class)
+                .single();
+
+        long debits = jdbc.sql("""
+                SELECT COALESCE(SUM(amount_minor), 0)
+                FROM ledger_entries
+                WHERE transfer_id = :transferId AND direction = 'DEBIT'
+                """)
+                .param("transferId", UUID.fromString(transferId))
+                .query(Long.class)
+                .single();
+
+        assertEquals(1000, debits);
+        assertEquals(credits, debits);
     }
 }
