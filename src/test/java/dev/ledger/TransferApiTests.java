@@ -80,7 +80,8 @@ public class TransferApiTests {
                                 "amountMinor": 1000,
                                 "currency": "GBP"}"""
                                 .formatted(id)))
-                .andExpect(status().is(422));
+                .andExpect(status().is(422))
+                .andExpect(jsonPath("$.detail").value("Not enough money."));
 
         mvc.perform(get("/accounts/{id}", id))
                 .andExpect(status().isOk())
@@ -103,7 +104,9 @@ public class TransferApiTests {
                                 "amountMinor": 1000,
                                 "currency": "GBP"}"""
                                 .formatted(id)))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.detail")
+                        .value("Account not found."));
     }
 
     @Test
