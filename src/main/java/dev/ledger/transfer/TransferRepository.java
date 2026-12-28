@@ -69,4 +69,15 @@ public class TransferRepository {
                 .param("amountMinor", amountMinor)
                 .update();
     }
+
+    public Optional<UUID> findTransferId(String transferKey) {
+        return jdbc.sql("""
+            SELECT id
+            FROM transfers
+            WHERE idempotency_key = :idempotencyKey
+            """)
+                .param("idempotencyKey", transferKey)
+                .query(UUID.class)
+                .optional();
+    }
 }

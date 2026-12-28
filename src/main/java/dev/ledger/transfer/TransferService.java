@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -32,6 +33,11 @@ public class TransferService{
 
         LockedAccount from = fromFirst ? first : second;
         LockedAccount to = fromFirst ? second : first;
+
+        Optional<UUID> existing = transfers.findTransferId(idempotencyKey);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
 
         if (!from.currency().equals(request.currency()) ||
         !to.currency().equals(request.currency())){
