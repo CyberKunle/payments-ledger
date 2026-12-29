@@ -11,7 +11,6 @@ public class TransferRepository {
 
     private final JdbcClient jdbc;
 
-
     public TransferRepository(JdbcClient jdbc) {
         this.jdbc = jdbc;
     }
