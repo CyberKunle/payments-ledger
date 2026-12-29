@@ -37,25 +37,8 @@ public class TransferApiTests {
 
     @Test
     void createAndTransfer() throws Exception{
-        String body = mvc.perform(post("/accounts")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                        {"ownerName": "Ada",
-                        "currency": "GBP"}"""))
-                .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
-
-        String id = JsonPath.read(body, "$.id");
-
-        mvc.perform(post("/transfers")
-                        .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"fromAccountId": "00000000-0000-0000-0000-000000000001",
-                                "toAccountId": "%s",
-                                "amountMinor": 1000,
-                                "currency": "GBP"}""".formatted(id)))
-                .andExpect(status().isCreated());
+        String id = createAccount("Ada");
+        sendTransfer(UUID.randomUUID().toString(), SYSTEM_ID, id, 1000);
 
         mvc.perform(get("/accounts/{id}", id))
                 .andExpect(status().isOk())
@@ -67,15 +50,7 @@ public class TransferApiTests {
 
     @Test
     void notEnoughMoney() throws Exception{
-        String body = mvc.perform(post("/accounts")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                        {"ownerName": "Ada",
-                        "currency": "GBP"}"""))
-                .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
-
-        String id = JsonPath.read(body, "$.id");
+        String accountId = createAccount("Ada");
 
         mvc.perform(post("/transfers")
                         .header("Idempotency-Key", UUID.randomUUID().toString())
@@ -85,16 +60,11 @@ public class TransferApiTests {
                                 "toAccountId": "00000000-0000-0000-0000-000000000001",
                                 "amountMinor": 1000,
                                 "currency": "GBP"}"""
-                                .formatted(id)))
+                                .formatted(accountId)))
                 .andExpect(status().is(422))
                 .andExpect(jsonPath("$.detail").value("Not enough money."));
 
-        mvc.perform(get("/accounts/{id}", id))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(id))
-                .andExpect(jsonPath("$.ownerName").value("Ada"))
-                .andExpect(jsonPath("$.currency").value("GBP"))
-                .andExpect(jsonPath("$.balanceMinor").value(0));
+        assertBalance(accountId, 0);
     }
 
     @Test
@@ -117,56 +87,20 @@ public class TransferApiTests {
 
     @Test
     void checkLedgerEntry() throws Exception{
-        String body = mvc.perform(post("/accounts")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                        {"ownerName": "Ada",
-                        "currency": "GBP"}"""))
-                .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
+        String accountId = createAccount("Ada");
 
-        String id = JsonPath.read(body, "$.id");
+        sendTransfer(UUID.randomUUID().toString(), SYSTEM_ID, accountId, 1000);
+        assertBalance(accountId, 1000);
 
-        mvc.perform(post("/transfers")
-                        .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"fromAccountId": "00000000-0000-0000-0000-000000000001",
-                                "toAccountId": "%s",
-                                "amountMinor": 1000,
-                                "currency": "GBP"}""".formatted(id)))
-                .andExpect(status().isCreated());
-
-        mvc.perform(get("/accounts/{id}", id))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(id))
-                .andExpect(jsonPath("$.ownerName").value("Ada"))
-                .andExpect(jsonPath("$.currency").value("GBP"))
-                .andExpect(jsonPath("$.balanceMinor").value(1000));
-
-        mvc.perform(post("/transfers")
-                        .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"fromAccountId": "%s",
-                                "toAccountId": "00000000-0000-0000-0000-000000000001",
-                                "amountMinor": 300,
-                                "currency": "GBP"}""".formatted(id)))
-                .andExpect(status().isCreated());
-
-        mvc.perform(get("/accounts/{id}", id))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(id))
-                .andExpect(jsonPath("$.ownerName").value("Ada"))
-                .andExpect(jsonPath("$.currency").value("GBP"))
-                .andExpect(jsonPath("$.balanceMinor").value(700));
+        sendTransfer(UUID.randomUUID().toString(), accountId, SYSTEM_ID, 300);
+        assertBalance(accountId, 700);
 
         long credits = jdbc.sql("""
                 SELECT COALESCE(SUM(amount_minor), 0)
                 FROM ledger_entries
                 WHERE account_id = :accountId AND direction = 'CREDIT'
                 """)
-                .param("accountId", UUID.fromString(id))
+                .param("accountId", UUID.fromString(accountId))
                 .query(Long.class)
                 .single();
 
@@ -175,7 +109,7 @@ public class TransferApiTests {
                 FROM ledger_entries
                 WHERE account_id = :accountId AND direction = 'DEBIT'
                 """)
-                .param("accountId", UUID.fromString(id))
+                .param("accountId", UUID.fromString(accountId))
                 .query(Long.class)
                 .single();
 
@@ -186,28 +120,10 @@ public class TransferApiTests {
 
     @Test
     void debitsEqualsCredits() throws Exception{
-        String body = mvc.perform(post("/accounts")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                        {"ownerName": "Ada",
-                        "currency": "GBP"}"""))
-                .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
+        String accountId = createAccount("Ada");
 
-        String id = JsonPath.read(body, "$.id");
-
-        String transfer = mvc.perform(post("/transfers")
-                        .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"fromAccountId": "00000000-0000-0000-0000-000000000001",
-                                "toAccountId": "%s",
-                                "amountMinor": 1000,
-                                "currency": "GBP"}""".formatted(id)))
-                .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
-
-        String transferId = JsonPath.read(transfer, "$.id");
+        String transferId = sendTransfer(UUID.randomUUID().toString(), SYSTEM_ID,
+                accountId, 1000);
 
         long credits = jdbc.sql("""
                 SELECT COALESCE(SUM(amount_minor), 0)
@@ -247,26 +163,10 @@ public class TransferApiTests {
 
     @Test
     void reusedKeyDifferentDetails() throws Exception{
-        String body = mvc.perform(post("/accounts")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                        {"ownerName": "Ada",
-                        "currency": "GBP"}"""))
-                .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
-
-        String id = JsonPath.read(body, "$.id");
+        String accountId = createAccount("Ada");
         String key = UUID.randomUUID().toString();
 
-        mvc.perform(post("/transfers")
-                        .header("Idempotency-Key", key)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                        {"fromAccountId": "00000000-0000-0000-0000-000000000001",
-                        "toAccountId": "%s",
-                        "amountMinor": 1000,
-                        "currency": "GBP"}""".formatted(id)))
-                .andExpect(status().isCreated());
+        sendTransfer(key, SYSTEM_ID, accountId, 1000);
 
         mvc.perform(post("/transfers")
                         .header("Idempotency-Key", key)
@@ -275,30 +175,18 @@ public class TransferApiTests {
                         {"fromAccountId": "00000000-0000-0000-0000-000000000001",
                         "toAccountId": "%s",
                         "amountMinor": 5000,
-                        "currency": "GBP"}""".formatted(id)))
+                        "currency": "GBP"}""".formatted(accountId)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail")
                         .value("Idempotency key already used with different details."));
 
-        mvc.perform(get("/accounts/{id}", id))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(id))
-                .andExpect(jsonPath("$.ownerName").value("Ada"))
-                .andExpect(jsonPath("$.currency").value("GBP"))
-                .andExpect(jsonPath("$.balanceMinor").value(1000));
+        assertBalance(accountId, 1000);
     }
 
     @Test
     void twentyCopiesAtOnce() throws Exception{
-        String body = mvc.perform(post("/accounts")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                        {"ownerName": "Ada",
-                        "currency": "GBP"}"""))
-                .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
+        String accountId = createAccount("Ada");
 
-        String accountId = JsonPath.read(body, "$.id");
         String key = UUID.randomUUID().toString();
 
         ExecutorService pool = Executors.newFixedThreadPool(20);
@@ -308,7 +196,7 @@ public class TransferApiTests {
         for (int i = 0; i < 20; i++) {
             replies.add(pool.submit(() -> {
                 start.await();
-                return sendTransfer(key, "00000000-0000-0000-0000-000000000001",
+                return sendTransfer(key, SYSTEM_ID,
                         accountId, 1000);
             }));
         }
@@ -321,13 +209,7 @@ public class TransferApiTests {
         pool.shutdown();
 
         assertEquals(1, ids.size());
-
-        mvc.perform(get("/accounts/{id}", accountId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(accountId))
-                .andExpect(jsonPath("$.ownerName").value("Ada"))
-                .andExpect(jsonPath("$.currency").value("GBP"))
-                .andExpect(jsonPath("$.balanceMinor").value(1000));
+        assertBalance(accountId, 1000);
     }
 
     @Test
@@ -338,8 +220,8 @@ public class TransferApiTests {
         String adaTransferKey = UUID.randomUUID().toString();
         String bobTransferKey = UUID.randomUUID().toString();
 
-        sendTransfer(adaTransferKey, "00000000-0000-0000-0000-000000000001", adaAccountId, 1000);
-        sendTransfer(bobTransferKey, "00000000-0000-0000-0000-000000000001", bobAccountId, 1000);
+        sendTransfer(adaTransferKey, SYSTEM_ID, adaAccountId, 1000);
+        sendTransfer(bobTransferKey, SYSTEM_ID, bobAccountId, 1000);
 
         ExecutorService pool = Executors.newFixedThreadPool(20);
         CountDownLatch start = new CountDownLatch(1);
@@ -366,19 +248,8 @@ public class TransferApiTests {
 
         assertEquals(100, ids.size());
 
-        mvc.perform(get("/accounts/{id}", adaAccountId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(adaAccountId))
-                .andExpect(jsonPath("$.ownerName").value("Ada"))
-                .andExpect(jsonPath("$.currency").value("GBP"))
-                .andExpect(jsonPath("$.balanceMinor").value(750));
-
-        mvc.perform(get("/accounts/{id}", bobAccountId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(bobAccountId))
-                .andExpect(jsonPath("$.ownerName").value("Bob"))
-                .andExpect(jsonPath("$.currency").value("GBP"))
-                .andExpect(jsonPath("$.balanceMinor").value(1250));
+        assertBalance(adaAccountId, 750);
+        assertBalance(bobAccountId, 1250);
     }
 
     private String createAccount(String ownerName) throws Exception{
