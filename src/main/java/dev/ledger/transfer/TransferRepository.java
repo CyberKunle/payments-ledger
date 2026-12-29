@@ -80,4 +80,17 @@ public class TransferRepository {
                 .query(ExistingTransfer.class)
                 .optional();
     }
+
+    public void saveEvent(UUID id, UUID transferId, String eventType, String payload){
+            jdbc.sql("""
+                    INSERT INTO outbox_events (id, transfer_id, event_type, payload)
+                    VALUES (:id, :transferId, :eventType, :payload)
+                    """)
+                    .param("id", id)
+                    .param("transferId", transferId)
+                    .param("eventType", eventType)
+                    .param("payload", payload)
+                    .update();
+    }
+
 }

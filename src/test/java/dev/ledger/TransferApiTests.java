@@ -252,6 +252,26 @@ public class TransferApiTests {
         assertBalance(bobAccountId, 1250);
     }
 
+    @Test
+    void transferSavesOneEvent() throws Exception{
+        String accountId = createAccount("Ada");
+        String key = UUID.randomUUID().toString();
+
+        String transfer1 = sendTransfer(key, SYSTEM_ID, accountId, 1000);
+        sendTransfer(key, SYSTEM_ID, accountId, 1000);
+
+        long events = jdbc.sql("""
+        SELECT COUNT(*)
+        FROM outbox_events
+        WHERE transfer_id = :transferId AND event_type = 'TransferCompleted'
+        """)
+                .param("transferId", UUID.fromString(transfer1))
+                .query(Long.class)
+                .single();
+
+        assertEquals(1, events);
+    }
+
     private String createAccount(String ownerName) throws Exception{
         String body = mvc.perform(post("/accounts")
                         .contentType(MediaType.APPLICATION_JSON)

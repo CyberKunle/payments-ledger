@@ -4,10 +4,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,9 +18,11 @@ import java.util.UUID;
 public class TransferService{
 
     private final TransferRepository transfers;
+    private final JsonMapper json;
 
-    public TransferService(TransferRepository transfers) {
+    public TransferService(TransferRepository transfers, JsonMapper json) {
         this.transfers = transfers;
+        this.json = json;
     }
 
     @Transactional
@@ -69,6 +73,13 @@ public class TransferService{
                 "DEBIT", request.amountMinor());
         transfers.saveEntry(UUID.randomUUID(),toAccountId, transferId,
                 "CREDIT", request.amountMinor());
+
+        UUID eventId = UUID.randomUUID();
+        TransferCompleted event = new TransferCompleted(
+                eventId, transferId, request.amountMinor(), request.currency(), Instant.now());
+
+        transfers.saveEvent(eventId, transferId, "TransferCompleted",
+                json.writeValueAsString(event));
 
         return transferId;
     }
