@@ -7,3 +7,8 @@ services:
       - 'POSTGRES_USER=myuser'
     ports:
       - '5432'
+
+  kafka:
+    image: apache/kafka:4.4.0
+    ports:
+      - "9092:9092"
