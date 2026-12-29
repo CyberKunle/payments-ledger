@@ -10,7 +10,11 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
-import java.util.UUID;
+import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -315,5 +319,60 @@ public class TransferApiTests {
                 .andExpect(jsonPath("$.ownerName").value("Ada"))
                 .andExpect(jsonPath("$.currency").value("GBP"))
                 .andExpect(jsonPath("$.balanceMinor").value(1000));
+    }
+
+    @Test
+    void twentyCopiesAtOnce() throws Exception{
+        String body = mvc.perform(post("/accounts")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {"ownerName": "Ada",
+                        "currency": "GBP"}"""))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        String accountId = JsonPath.read(body, "$.id");
+        String key = UUID.randomUUID().toString();
+
+        ExecutorService pool = Executors.newFixedThreadPool(20);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<String>> replies = new ArrayList<>();
+
+        for (int i = 0; i < 20; i++) {
+            replies.add(pool.submit(() -> {
+                start.await();
+                return sendTransfer(key, accountId);
+            }));
+        }
+        start.countDown();
+
+        Set<String> ids = new HashSet<>();
+        for (Future<String> reply : replies) {
+            ids.add(reply.get());
+        }
+        pool.shutdown();
+
+        assertEquals(1, ids.size());
+
+        mvc.perform(get("/accounts/{id}", accountId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(accountId))
+                .andExpect(jsonPath("$.ownerName").value("Ada"))
+                .andExpect(jsonPath("$.currency").value("GBP"))
+                .andExpect(jsonPath("$.balanceMinor").value(1000));    }
+
+    private String sendTransfer(String key, String accountId) throws Exception{
+        String body = mvc.perform(post("/transfers")
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {"fromAccountId": "00000000-0000-0000-0000-000000000001",
+                        "toAccountId": "%s",
+                        "amountMinor": 1000,
+                        "currency": "GBP"}""".formatted(accountId)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        return JsonPath.read(body, "$.id");
     }
 }
