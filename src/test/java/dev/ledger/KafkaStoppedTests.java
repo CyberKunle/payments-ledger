@@ -11,8 +11,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.kafka.KafkaContainer;
 
+import java.time.Duration;
 import java.util.UUID;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -37,8 +39,10 @@ public class KafkaStoppedTests {
     void transferWorksWhenKafkaIsStopped() throws Exception{
         String accountId = createAccount("Ada");
         kafka.getDockerClient().pauseContainerCmd(kafka.getContainerId()).exec();
+        String transferId;
+
         try{
-            String transferId = sendTransfer(UUID.randomUUID().toString(), SYSTEM_ID, accountId,
+            transferId = sendTransfer(UUID.randomUUID().toString(), SYSTEM_ID, accountId,
                     1000);
             Thread.sleep(3000);
             long events = jdbc.sql("""
@@ -53,6 +57,17 @@ public class KafkaStoppedTests {
         }finally {
             kafka.getDockerClient().unpauseContainerCmd(kafka.getContainerId()).exec();
         }
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> {
+            long processed = jdbc.sql("""
+        SELECT COUNT(*)
+        FROM processed_events
+        WHERE event_id = (SELECT id FROM outbox_events WHERE transfer_id = :transferId)
+        """)
+                    .param("transferId", UUID.fromString(transferId))
+                    .query(Long.class)
+                    .single();
+            assertEquals(1, processed);
+        });
     }
 
     private String createAccount(String ownerName) throws Exception{
