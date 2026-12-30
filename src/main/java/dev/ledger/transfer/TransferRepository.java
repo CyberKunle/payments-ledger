@@ -92,4 +92,14 @@ public class TransferRepository {
                     .update();
     }
 
+    public Optional<TransferDetails> findById(UUID id) {
+        return jdbc.sql("""
+            SELECT id, from_account_id, to_account_id, amount_minor, currency, created_at
+            FROM transfers
+            WHERE id = :id
+            """)
+                .param("id", id)
+                .query(TransferDetails.class)
+                .optional();
+    }
 }

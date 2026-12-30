@@ -296,6 +296,27 @@ public class TransferApiTests {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void readsBackTransfer() throws Exception{
+        String accountId = createAccount("Ada");
+        String transferId = sendTransfer(UUID.randomUUID().toString(), SYSTEM_ID,
+                accountId, 1000);
+
+        mvc.perform(get("/transfers/{id}", transferId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(transferId))
+                .andExpect(jsonPath("$.fromAccountId").value(SYSTEM_ID))
+                .andExpect(jsonPath("$.toAccountId").value(accountId))
+                .andExpect(jsonPath("$.amountMinor").value(1000))
+                .andExpect(jsonPath("$.currency").value("GBP"));
+    }
+
+    @Test
+    void unknownTransfer() throws Exception{
+        mvc.perform(get("/transfers/{id}", UUID.randomUUID().toString()))
+                .andExpect(status().isNotFound());
+    }
+
     private String createAccount(String ownerName) throws Exception{
         String body = mvc.perform(post("/accounts")
                         .contentType(MediaType.APPLICATION_JSON)
