@@ -20,7 +20,7 @@ public class OutboxRepository {
                         FROM outbox_events
                         WHERE published_at IS NULL
                         ORDER BY created_at
-                        LIMIT 100
+                        LIMIT 1000
                         FOR UPDATE SKIP LOCKED
                         """)
                 .query(OutboxEvent.class)

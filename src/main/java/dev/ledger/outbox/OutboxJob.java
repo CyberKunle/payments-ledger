@@ -5,6 +5,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+
 @Component
 public class OutboxJob {
 
@@ -17,11 +21,23 @@ public class OutboxJob {
         this.kafka = kafka;
     }
 
-    @Scheduled(fixedDelay = 1000)
+    @Scheduled(fixedDelay = 100)
     @Transactional
     public void sendEvents() throws Exception{
-        for (OutboxEvent event : events.findUnsent()){
-            kafka.send("transfers", event.transferId().toString(), event.payload()).get();
+        List<OutboxEvent> batch = events.findUnsent();
+        if (batch.isEmpty()) {
+            return;
+        }
+
+        List<CompletableFuture<?>> sends = new ArrayList<>();
+        for (OutboxEvent event : batch) {
+            sends.add(kafka.send("transfers", event.transferId().toString(), event.payload()));
+        }
+        for (CompletableFuture<?> send : sends) {
+            send.get();
+        }
+
+        for (OutboxEvent event : batch) {
             events.markAsSent(event.id());
         }
     }
