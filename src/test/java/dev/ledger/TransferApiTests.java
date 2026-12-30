@@ -272,6 +272,30 @@ public class TransferApiTests {
         assertEquals(1, events);
     }
 
+    @Test
+    void entriesComeInPages() throws Exception{
+        String accountId = createAccount("Ada");
+        sendTransfer(UUID.randomUUID().toString(), SYSTEM_ID, accountId, 100);
+        sendTransfer(UUID.randomUUID().toString(), SYSTEM_ID, accountId, 200);
+        sendTransfer(UUID.randomUUID().toString(), SYSTEM_ID, accountId, 300);
+
+        mvc.perform(get("/accounts/{id}/entries?page=0&size=2", accountId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].amountMinor").value(300))
+                .andExpect(jsonPath("$[1].amountMinor").value(200));
+        mvc.perform(get("/accounts/{id}/entries?page=1&size=2", accountId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].amountMinor").value(100));
+    }
+
+    @Test
+    void entriesForUnknownAccount() throws Exception{
+        mvc.perform(get("/accounts/{id}/entries", UUID.randomUUID().toString()))
+                .andExpect(status().isNotFound());
+    }
+
     private String createAccount(String ownerName) throws Exception{
         String body = mvc.perform(post("/accounts")
                         .contentType(MediaType.APPLICATION_JSON)
