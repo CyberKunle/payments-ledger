@@ -317,6 +317,80 @@ public class TransferApiTests {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void keyTooLongOrEmpty() throws Exception{
+        String accountId = createAccount("Ada");
+
+        assertEquals(400, transferStatus("k".repeat(101), SYSTEM_ID, accountId, "1000"));
+        assertEquals(400, transferStatus("", SYSTEM_ID, accountId, "1000"));
+        assertBalance(accountId, 0);
+
+        assertEquals(201, transferStatus(UUID.randomUUID() + "k".repeat(64), SYSTEM_ID,
+                accountId, "1000"));
+    }
+
+    @Test
+    void amountWithFraction() throws Exception{
+        String accountId = createAccount("Ada");
+
+        assertEquals(400, transferStatus(UUID.randomUUID().toString(), SYSTEM_ID,
+                accountId, "10.9"));
+        assertBalance(accountId, 0);
+    }
+
+    @Test
+    void amountTooLarge() throws Exception{
+        String accountId = createAccount("Ada");
+
+        assertEquals(400, transferStatus(UUID.randomUUID().toString(), SYSTEM_ID,
+                accountId, "1000000001"));
+        assertBalance(accountId, 0);
+    }
+
+    @Test
+    void sameKeyAtOnceDifferentAccounts() throws Exception{
+        String ada = createAccount("Ada");
+        String bob = createAccount("Bob");
+        sendTransfer(UUID.randomUUID().toString(), SYSTEM_ID, ada, 1000);
+        sendTransfer(UUID.randomUUID().toString(), SYSTEM_ID, bob, 1000);
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+
+        // Repeated because the two requests have to overlap to cause the problem
+        for (int i = 0; i < 10; i++) {
+            String adaPays = createAccount("Cara");
+            String bobPays = createAccount("Dan");
+            String key = UUID.randomUUID().toString();
+            CountDownLatch start = new CountDownLatch(1);
+
+            Future<Integer> first = pool.submit(() -> {
+                start.await();
+                return transferStatus(key, ada, adaPays, "10");
+            });
+            Future<Integer> second = pool.submit(() -> {
+                start.await();
+                return transferStatus(key, bob, bobPays, "10");
+            });
+            start.countDown();
+
+            List<Integer> statuses = new ArrayList<>(List.of(first.get(), second.get()));
+            Collections.sort(statuses);
+            assertEquals(List.of(201, 409), statuses);
+        }
+        pool.shutdown();
+
+        long left = jdbc.sql("""
+                SELECT SUM(balance_minor)
+                FROM accounts
+                WHERE id IN (:ada, :bob)
+                """)
+                .param("ada", UUID.fromString(ada))
+                .param("bob", UUID.fromString(bob))
+                .query(Long.class)
+                .single();
+        assertEquals(1900, left);
+    }
+
     private String createAccount(String ownerName) throws Exception{
         String body = mvc.perform(post("/accounts")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -342,6 +416,18 @@ public class TransferApiTests {
                 .andReturn().getResponse().getContentAsString();
 
         return JsonPath.read(body, "$.id");
+    }
+
+    private int transferStatus(String key, String fromId, String toId, String amount) throws Exception{
+        return mvc.perform(post("/transfers")
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {"fromAccountId": "%s",
+                        "toAccountId": "%s",
+                        "amountMinor": %s,
+                        "currency": "GBP"}""".formatted(fromId, toId, amount)))
+                .andReturn().getResponse().getStatus();
     }
 
     private void assertBalance(String accountId, long expected) throws Exception{
